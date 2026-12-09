@@ -1,0 +1,10 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const html=fs.readFileSync('app/templates/index.html','utf8');
+const source=fs.readFileSync('app/static/js/community-preview.js','utf8');
+const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));
+for(const match of source.matchAll(/\$\('#([a-zA-Z][\w-]*)/g))assert.ok(ids.has(match[1]),'Missing account UI element #'+match[1]);
+assert.ok(html.indexOf('id="cancel-dialog"')<html.indexOf('src="/static/js/community-preview.js"'),'Dialog must exist before account script runs');
+for(const page of ['overview','schedule','matches','events','notifications','chat','friends','profile'])assert.ok(html.includes('data-view="'+page+'"'),'Missing navigation '+page);
+assert.ok(!source.includes('sessionStorage'),'Business state must use backend');
+assert.ok(!fs.readFileSync('app/static/js/themes.js','utf8').includes('entry.href='),'No separate preview navigation');
+console.log('PASS Unified account UI selectors, script order, navigation and backend state');

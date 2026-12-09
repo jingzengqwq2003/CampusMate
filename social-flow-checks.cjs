@@ -1,0 +1,8 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('app/static/js/social.js','utf8');const code=source.slice(source.indexOf('function bindMatchButtons()'),source.indexOf('async function search()'));
+(async()=>{let n=0;const b={dataset:{matchFriend:'6',hasAccount:'1'},disabled:false,textContent:''};let opened=null,view=null;const ctx={document:{querySelectorAll:()=>[b]},friends:[],incoming:[],outgoing:[],openDirect:id=>{opened=id},window:{CampusMain:{view:id=>{view=id}}},refreshFriends:async()=>{},A:{toast(){},refresh(){},request:async()=>{ctx.outgoing=[{user:{id:6}}]},busy:async(button,label,action)=>{if(button.disabled)return;const old=button.textContent;button.dataset.pending='1';button.disabled=true;try{await action()}finally{delete button.dataset.pending;button.disabled=false;button.textContent=old}}}};vm.createContext(ctx);vm.runInContext(code,ctx);
+ctx.bindMatchButtons();assert.equal(b.textContent,'＋ 添加好友');await b.onclick();assert.equal(b.textContent,'申请已发送');assert.equal(b.disabled,true);console.log('PASS 发送后立即恢复为已申请状态，阻止重复点击');n++;
+ctx.outgoing=[];ctx.incoming=[{user:{id:6}}];ctx.bindMatchButtons();await b.onclick();assert.equal(view,'friends');console.log('PASS 收到的申请直接进入好友处理页');n++;
+ctx.incoming=[];ctx.friends=[{id:6,conversation_id:42}];ctx.bindMatchButtons();await b.onclick();assert.equal(opened,42);console.log('PASS 已有好友打开对应私聊编号');n++;
+ctx.friends=[];b.dataset.hasAccount='0';ctx.bindMatchButtons();assert.equal(b.disabled,true);assert.match(b.textContent,/未开通账号/);console.log('PASS 未注册的示例搭子不可发送申请');n++;
+console.log('TOTAL '+n+' PASS');})().catch(e=>{console.error(e);process.exitCode=1});

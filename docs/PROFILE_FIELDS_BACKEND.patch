@@ -1,0 +1,123 @@
+--- a/app/db.py
++++ b/app/db.py
+@@ -54,7 +54,7 @@
+   db.execute("UPDATE events SET cancel_reason=cancellation_reason WHERE COALESCE(cancel_reason,'')='' AND COALESCE(cancellation_reason,'')!=''")
+  db.execute("UPDATE events SET status='active' WHERE status IS NULL OR status='' ")
+  user_columns={row["name"] for row in db.execute("PRAGMA table_info(users)")}
+- for name,definition in {"account":"TEXT", "password_hash":"TEXT", "avatar_filename":"TEXT"}.items():
++ for name,definition in {"account":"TEXT", "password_hash":"TEXT", "avatar_filename":"TEXT", "school":"TEXT DEFAULT ''", "college":"TEXT DEFAULT ''", "grade":"TEXT DEFAULT ''", "gender":"TEXT DEFAULT ''", "bio":"TEXT DEFAULT ''"}.items():
+   if name not in user_columns: db.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
+  db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_account ON users(account) WHERE account IS NOT NULL")
+  _migrate_communication_tables(db)
+--- a/app/routes.py
++++ b/app/routes.py
+@@ -26,7 +26,9 @@
+ def user_payload(row):
+     role = "主办者" if row["account"] == "lin" else "参与者" if row["account"] == "chen" else "校园用户"
+     avatar = f"/api/avatars/{row['avatar_filename']}" if row["avatar_filename"] else None
+-    return {"id": row["id"], "account": row["account"], "name": row["name"], "nickname": row["name"], "avatar_url": avatar, "role": role}
++    return {"id": row["id"], "account": row["account"], "name": row["name"], "nickname": row["name"], "avatar_url": avatar, "role": role,
++            **{key: row[key] or "" for key in ("school", "college", "major", "grade", "gender", "bio")},
++            "interests": [tag.strip() for tag in (row["interests"] or "").split(",") if tag.strip()], "profile_fields_supported": True}
+ def add_notification(db, user_id, event_id, kind, title, body):
+     db.execute("INSERT INTO notifications(user_id,event_id,type,title,body) VALUES(?,?,?,?,?)", (user_id, event_id, kind, title, body))
+ 
+@@ -103,13 +105,29 @@
+     user_id = session_user_id()
+     if not user_id: return error("请先登录", 401)
+     data = registration_data(); nickname = str(data.get("nickname", "")).strip()
++    if "nickname" in data and not nickname: return error("昵称不能为空")
+     if nickname and len(nickname) > 30: return error("昵称不能超过30个字符")
++    updates = {}
++    for key, limit in {"school":60,"college":60,"major":60,"grade":20,"gender":10,"bio":200}.items():
++        if key not in data: continue
++        value = str(data[key] or "").strip()
++        if len(value) > limit: return error(f"{key} 不能超过{limit}字")
++        updates[key] = value
++    if "gender" in updates and updates["gender"] not in {"", "男", "女", "其他", "不公开"}: return error("请选择有效的性别选项")
++    if "interests" in data:
++        raw = data["interests"]
++        if not isinstance(raw, (str, list)): return error("兴趣格式不正确")
++        tags = list(dict.fromkeys(tag.strip() for tag in (raw if isinstance(raw,list) else re.split(r"[,，、\n]", raw)) if isinstance(tag,str) and tag.strip()))
++        if len(tags)>10 or any(len(tag)>20 or re.search(r"[,，、\n]",tag) for tag in tags): return error("兴趣最多10项，每项不超过20字")
++        updates["interests"] = ",".join(tags)
+     try: avatar_filename = save_avatar(request.files.get("avatar"))
+     except ValueError as exc: return error(str(exc))
+-    if not nickname and not avatar_filename: return error("请至少修改昵称或头像")
++    if not nickname and not avatar_filename and not updates: return error("请至少修改一项资料")
+     db = get_db()
+     if nickname: db.execute("UPDATE users SET name=? WHERE id=?", (nickname, user_id))
+     if avatar_filename: db.execute("UPDATE users SET avatar_filename=? WHERE id=?", (avatar_filename, user_id))
++    # Keys come only from the fixed allowlist above; account, role and passwords cannot be edited here.
++    for key,value in updates.items(): db.execute(f"UPDATE users SET {key}=? WHERE id=?", (value,user_id))
+     db.commit(); user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+     return jsonify(user=user_payload(user), message="个人资料已更新")
+ 
+--- a/app/matching.py
++++ b/app/matching.py
+@@ -56,7 +56,7 @@
+ class LoadDataFilter:
+     """Bulk-load in two queries, avoiding the previous N+1 query pattern."""
+     def apply(self, context: MatchContext) -> MatchContext:
+-        db = get_db(); context.users = [dict(r) for r in db.execute("SELECT * FROM users ORDER BY id")]
++        db = get_db(); context.users = [dict(r) for r in db.execute("SELECT id,name,major,interests,account FROM users ORDER BY id")]
+         grouped: dict[int, list[dict[str, Any]]] = defaultdict(list)
+         for row in db.execute("SELECT * FROM courses ORDER BY user_id,weekday,start_time,end_time"):
+             item = dict(row); grouped[item["user_id"]].append(item)
+--- /dev/null
++++ b/tests/test_profile_extension.py
+@@ -0,0 +1,54 @@
++"""Profile storage and privacy regression checks (standard-library unittest)."""
++import tempfile
++import unittest
++from pathlib import Path
++from app import create_app
++
++class ProfileExtensionTests(unittest.TestCase):
++    def setUp(self):
++        self.temp = tempfile.TemporaryDirectory()
++        self.app = create_app({"TESTING": True, "DATABASE": str(Path(self.temp.name)/"test.db"), "SECRET_KEY": "test", "AVATAR_FOLDER": str(Path(self.temp.name)/"avatars")})
++        self.client = self.app.test_client()
++    def tearDown(self): self.temp.cleanup()
++    def login(self, account="lin"):
++        return self.client.post("/api/auth/login", json={"account": account, "password": "demo123"})
++    def test_auth_required(self):
++        self.assertEqual(self.client.patch("/api/users/me", json={"bio":"hello"}).status_code, 401)
++    def test_roundtrip_partial_update_and_clear(self):
++        self.login()
++        values={"school":"中央民族大学","college":"信息工程学院","major":"软件工程","grade":"2024级","gender":"不公开","bio":"一起自习吧","interests":"自习，摄影、自习"}
++        result=self.client.patch("/api/users/me", data=values)
++        self.assertEqual(result.status_code,200)
++        self.assertEqual(result.json["user"]["interests"],["自习","摄影"])
++        self.client.post("/api/auth/logout");self.login()
++        saved=self.client.get("/api/auth/me").json["user"]
++        for key in values:
++            if key!="interests":self.assertEqual(saved[key],values[key])
++        self.client.patch("/api/users/me",json={"bio":"","interests":[]})
++        saved=self.client.get("/api/auth/me").json["user"]
++        self.assertEqual(saved["bio"],"");self.assertEqual(saved["interests"],[])
++        self.assertEqual(saved["school"],values["school"])
++    def test_validation_is_atomic(self):
++        self.login()
++        for bad in [{"nickname":" "},{"bio":"字"*201},{"gender":"bad"},{"interests":[str(i) for i in range(11)]},{"interests":"字"*21}]:
++            result=self.client.patch("/api/users/me",json={"school":"不得保存",**bad})
++            self.assertEqual(result.status_code,400)
++            self.assertNotEqual(self.client.get("/api/auth/me").json["user"]["school"],"不得保存")
++    def test_account_role_and_other_profile_are_protected(self):
++        self.login()
++        result=self.client.patch("/api/users/me",json={"nickname":"测试昵称","account":"hacked","role":"admin","user_id":2,"bio":"私人简介"})
++        self.assertEqual(result.json["user"]["account"],"lin")
++        self.assertEqual(result.json["user"]["role"],"主办者")
++        self.client.post("/api/auth/logout");self.login("chen")
++        self.assertNotEqual(self.client.get("/api/auth/me").json["user"]["nickname"],"测试昵称")
++        for row in self.client.get("/api/matches?user_id=2").json:
++            self.assertTrue({"password_hash","avatar_filename","bio","school","gender"}.isdisjoint(row))
++    def test_interests_feed_matching(self):
++        self.login();self.client.patch("/api/users/me",json={"interests":"羽毛球"})
++        self.client.post("/api/auth/logout");self.login("chen")
++        self.client.patch("/api/users/me",json={"interests":"羽毛球"})
++        candidate=next(x for x in self.client.get("/api/matches?user_id=2").json if x["id"]==1)
++        self.assertEqual(candidate["interest_score"],1.0)
++        self.assertEqual(candidate["common_interests"],["羽毛球"])
++
++if __name__=="__main__":unittest.main()

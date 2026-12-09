@@ -1,0 +1,4 @@
+.theme-control{display:flex;align-items:center;gap:7px;font-size:12px;white-space:nowrap}.theme-control select{padding:7px 9px;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--bg);cursor:pointer}.header-right{gap:10px}@media(max-width:650px){header{flex-wrap:wrap;gap:12px}.header-right{margin-left:auto}.theme-control{font-size:11px}.theme-control select{max-width:90px}}
+.header-right>a{display:none}
+
+.community-preview-link{display:block;text-decoration:none;border:1px dashed var(--line);border-radius:10px;padding:10px 12px;margin:12px 0;font-size:12px;color:var(--ink)}@media(max-width:650px){.community-preview-link{grid-column:1/-1;margin:8px 0 0;text-align:center}}
