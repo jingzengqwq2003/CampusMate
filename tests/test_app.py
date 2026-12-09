@@ -94,6 +94,20 @@ def test_cancel_keeps_history_and_allows_rejoin(client):
  assert client.post(f"/api/events/{eid}/join",json={"user_id":2}).status_code==200
  assert client.patch(f"/api/events/{eid}/participants/2",json={"status":"absent"}).status_code==200
 
+def test_cancel_registration_notifies_participant_and_creator(client):
+ eid=client.get("/api/events").json[0]["id"]
+ assert login_as(client,"chen").status_code==200
+ assert client.post(f"/api/events/{eid}/join",json={"user_id":2}).status_code==200
+ cancelled=client.delete(f"/api/events/{eid}/join",json={"user_id":2})
+ assert cancelled.status_code==200 and "通知" in cancelled.json["message"]
+ participant_notices=client.get("/api/notifications").json["notifications"]
+ self_notice=next(item for item in participant_notices if item["type"]=="registration_cancelled")
+ assert "已取消" in self_notice["body"]
+ client.post("/api/auth/logout"); assert login_as(client,"lin").status_code==200
+ creator_notices=client.get("/api/notifications").json["notifications"]
+ creator_notice=next(item for item in creator_notices if item["type"]=="participant_cancelled")
+ assert "陈同学" in creator_notice["body"] and "取消" in creator_notice["body"]
+
 def test_event_requires_location(client):
  event={"creator_id":1,"title":"无地点活动","category":"学习","event_date":"2026-12-20","start_time":"09:00","end_time":"10:00"}
  assert client.post("/api/events",json=event).status_code==400

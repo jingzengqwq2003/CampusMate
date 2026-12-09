@@ -250,8 +250,15 @@ def cancel(event_id):
     data = request.get_json(silent=True) or {}
     try: user_id = session_user_id() or int(data.get("user_id", 1))
     except (TypeError, ValueError): return error("user_id 格式不正确")
-    db = get_db(); cursor = db.execute("UPDATE registrations SET status='cancelled',cancelled_at=CURRENT_TIMESTAMP WHERE event_id=? AND user_id=? AND status='registered'", (event_id, user_id)); db.commit()
-    return (jsonify(message="已取消报名", status="cancelled"), 200) if cursor.rowcount else error("未找到有效报名记录", 404)
+    db = get_db()
+    registration = db.execute("SELECT e.title,e.creator_id,u.name participant_name FROM registrations r JOIN events e ON e.id=r.event_id JOIN users u ON u.id=r.user_id WHERE r.event_id=? AND r.user_id=? AND r.status='registered'", (event_id, user_id)).fetchone()
+    if not registration: return error("未找到有效报名记录", 404)
+    db.execute("UPDATE registrations SET status='cancelled',cancelled_at=CURRENT_TIMESTAMP WHERE event_id=? AND user_id=? AND status='registered'", (event_id, user_id))
+    add_notification(db, user_id, event_id, "registration_cancelled", "已取消报名", f"你已取消「{registration['title']}」的报名。")
+    if registration["creator_id"] != user_id:
+        add_notification(db, registration["creator_id"], event_id, "participant_cancelled", "参与者取消报名", f"{registration['participant_name']} 取消了「{registration['title']}」的报名。")
+    db.commit()
+    return jsonify(message="已取消报名，通知已发送", status="cancelled")
 
 @api_bp.patch("/events/<int:event_id>/participants/<int:user_id>")
 def update_participation(event_id, user_id):

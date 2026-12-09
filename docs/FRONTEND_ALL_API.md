@@ -96,7 +96,7 @@ GET /api/events/recommended?user_id=1&include_conflicts=1
 {"unread_count":1,"notifications":[{"id":1,"event_id":1,"type":"event_cancelled","title":"活动已取消","body":"...","created_at":"...","read_at":null}]}
 ```
 
-通知类型包括：`registration_success,new_registration,event_cancelled,new_message,friend_request,friend_accepted,direct_message`。
+通知类型包括：`registration_success,new_registration,registration_cancelled,participant_cancelled,event_cancelled,new_message,friend_request,friend_accepted,direct_message`。参与者取消报名时，本人收到 `registration_cancelled`，活动发起人收到 `participant_cancelled`；发起人取消整个活动时，已报名参与者收到 `event_cancelled`。
 
 ## 7. 活动聊天
 
